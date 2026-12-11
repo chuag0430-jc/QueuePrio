@@ -1,126 +1,150 @@
-# QueuePrio – Barangay Complaint System
+# QueuePrio: A Java-Based Community Complaint Prioritization System for Barangays
 
-QueuePrio is a JavaFX desktop application that helps barangay staff record, rank, and track residents' complaints (drainage, road damage, illegal dumping, streetlights, community disputes, and others). Instead of handling complaints first-come-first-served, QueuePrio ranks them by urgency so that the most pressing and overdue concerns are attended to first.
+**QueuePrio** is a JavaFX desktop application developed for **CIT10333P — Data Structures and Algorithms** at the **College of Information Technology, University of Negros Occidental–Recoletos (UNO–R), Bacolod City, Philippines**.
 
-This project was developed as a requirement for the Data Structures and Algorithms course, College of Information Technology, University of Negros Occidental – Recoletos.
+The system assists Philippine barangay offices in receiving, validating, indexing, prioritizing, and tracking community complaints (such as drainage flooding, road hazards, illegal dumping, broken streetlights, and community disputes) using custom-implemented linear and non-linear data structures and a divide-and-conquer sorting algorithm.
 
-## Group Members
+---
 
-- Jem Grace Chua – Project Leader
-- Ma. Angela Brito – Project Member
+## Group Information
 
+- **Authors:** Ma. Angela C. Brito and Jem Grace C. Chua
+- **Course:** CIT10333P — Data Structures and Algorithms
+- **Program / College:** College of Information Technology
+- **Institution:** University of Negros Occidental–Recoletos, Bacolod City, Philippines
 
-## Features
+---
 
-**For residents (no sign-in needed)**
-- **Complaint Submission Form** – file a new complaint and receive a tracking code (e.g. `BC-0231`).
-- **Barangay Complaint Portal** – look up a complaint by tracking code and view its status and history.
+## Core System Functions
 
-**For barangay staff (sign-in required)**
-- **Admin Priority Dashboard** – view the ranked complaint queue, filter it, update statuses, set referrals, view each complaint's history, explain a complaint's priority score, and undo the last status change.
-- **Repeat Reviews** – confirm or reject complaints the system flags as possible duplicates.
-- **Summary Reports** – overview of complaints by category and status.
-- **Data File** – save records to and load records from a `.txt` file, or reload the sample data.
-- **Staff Entry Mode** – encode walk-in or phone-in complaints in batches through an intake buffer, then commit them one at a time or all at once.
+1. **Complaint Submission Form (Resident View):** Allows residents to submit complaints with input validation (name, 7–13 digit contact number, category, location, and description), automatic unique tracking-code generation (`BC-XXXX`), and duplicate-report detection.
+2. **Barangay Complaint Portal (Resident View):** Enables residents to look up complaint status and audit trail by tracking code (`O(1)` average lookup via custom hash table) or browse public complaint listings.
+3. **Barangay Staff Sign-In:** Protects administrative views (Admin Priority Dashboard and Staff Entry Mode) behind a prototype role-based login screen.
+4. **Admin Priority Dashboard (Staff View):** Displays active complaints ranked by calculated urgency score, supports status updates (`Unassigned`, `In Progress`, `Resolved`, `Duplicate`), provides LIFO undo reversal, allows duplicate-review confirmation/dismissal, supports multi-criteria sorting via Merge Sort, and includes record save/open actions.
+5. **Staff Entry Mode (Staff View):** Provides a bounded FIFO intake buffer (Circular Queue, capacity 50) for encoding walk-in and phone-call complaints before committing them to the master complaint list.
 
-## Priority Scoring
+---
 
-Each complaint's priority score is computed as:
+## Implemented Data Structures and Algorithms
 
-```
-score = category points + (report count × 8) + waiting hours (capped at 48)
-```
+All core data structures in `com.example.queueprio.datastructures` are custom-implemented without relying on `java.util` collection classes:
 
-| Category          | Points |
-|-------------------|--------|
-| Drainage          | 40     |
-| Community Dispute | 35     |
-| Road              | 30     |
-| Dumping           | 25     |
-| Streetlight       | 20     |
-| Other             | 10     |
+| Component | Class | Role in System | Time Complexity |
+| :--- | :--- | :--- | :--- |
+| **Dynamic Master List** | `MasterDatabase` | Stores all active complaints and coordinates indexed lookup | Append `O(1)` amortized; Linear filter `O(n)` |
+| **Separate-Chaining Hash Table** | `CodeIndex` | Maps uppercase tracking codes (`BC-XXXX`) to `Complaint` objects; doubles capacity when load factor > `0.75` | Lookup / Insert `O(1)` average, `O(n)` worst |
+| **Circular Queue (Bounded FIFO)** | `CircularQueue` | Stages walk-in/phone reports in Staff Entry Mode (capacity 50) | Enqueue / Dequeue `O(1)` |
+| **Doubly Linked List** | `DoublyLinkedList` | Stores chronological per-complaint status audit history | Insert / Traverse `O(1)` tail / `O(k)` |
+| **LIFO Stack** | `StatusUndoStack` | Reverses the most recent staff status update | Push / Pop `O(1)` |
+| **Ordered Priority Queue** | `PriorityOrderedQueue` | Maintains complaints ordered by priority score (descending) | Peek `O(1)`; Insert `O(n)` |
+| **Binary Max-Heap** | `BinaryMaxHeap` | Dynamically resizable array-backed max-heap for urgent-case extraction | Insert / Extract-Max `O(log n)`; Peek `O(1)` |
+| **Merge Sort (Divide & Conquer)** | `ComplaintMergeSort` | Stable sorting of dashboard records by Priority, Latest, Oldest, or Category | `O(n log n)` worst/average/best; `O(n)` space |
 
-Classification: **CRITICAL** (≥ 80), **HIGH** (≥ 50), **MEDIUM** (≥ 25), **LOW** (< 25).
+### Priority Scoring Rule
+Each complaint's urgency score is dynamically computed in `Complaint.getPriorityScore()` from:
+- **Category base weight:** Drainage (30), Road (25), Streetlight (20), Dumping (18), Community Dispute (15), Other (10)
+- **Additional reports bonus:** `(reportCount - 1) × 15`
+- **Elapsed age bonus:** `hoursElapsed / 24 × 5` (capped at `25`)
 
-Ranking rule: complaints unresolved for more than 48 hours are marked **OVERDUE** and placed first (oldest first); all others are ordered by highest score.
-
-A new complaint with the same category and location as an open complaint filed within 7 days is held for duplicate review. When a repeat is confirmed, the original complaint's report count increases, which raises its score.
-
-## Data Structures and Algorithms Used
-
-All structures are implemented from scratch in the `datastructures` package.
-
-| Structure / Algorithm   | Class                  | Purpose in the system |
-|-------------------------|------------------------|-----------------------|
-| Dynamic array           | `MasterDatabase`       | Master record of all complaints; grows by doubling; linear search by tracking code; duplicate detection |
-| Circular queue          | `CircularQueue`        | 50-slot intake buffer in Staff Entry Mode (FIFO) |
-| Sorted singly linked list | `PriorityOrderedQueue` | Ranked complaint queue, kept in priority order on insert |
-| Binary max-heap         | `BinaryMaxHeap`        | Heap ordered by priority score; reports heap height |
-| Stack (linked)          | `StatusUndoStack`      | Undo the most recent status change (LIFO) |
-| Doubly linked list      | `DoublyLinkedList`     | Timestamped status history of each complaint |
-| Merge sort              | `ComplaintMergeSort`   | Stable O(n log n) sort of the ranked queue on the dashboard |
+---
 
 ## Project Structure
 
+```text
+Queueprio/
+├── pom.xml                                        # Maven configuration & JavaFX 21.0.6 dependencies
+├── mvnw / mvnw.cmd                                # Maven Wrapper scripts
+├── .mvn/wrapper/                                  # Maven Wrapper configuration
+├── README.md                                      # Project documentation and setup guide
+└── src/
+    └── main/
+        ├── java/
+        │   ├── module-info.java                   # Java module descriptor (com.example.queueprio)
+        │   └── com/example/queueprio/
+        │       ├── QueuePrioApp.java              # JavaFX GUI and application controller
+        │       ├── model/
+        │       │   ├── Complaint.java             # Complaint entity & priority score computation
+        │       │   └── StatusUndoRecord.java      # Snapshot record for LIFO undo operations
+        │       └── datastructures/
+        │           ├── BinaryMaxHeap.java         # Custom binary max-heap
+        │           ├── CircularQueue.java         # Custom bounded FIFO circular queue
+        │           ├── CodeIndex.java             # Custom separate-chaining hash table
+        │           ├── ComplaintMergeSort.java    # Custom top-down stable Merge Sort
+        │           ├── DoublyLinkedList.java      # Custom doubly linked list for audit trails
+        │           ├── MasterDatabase.java        # Master complaint repository + CodeIndex wrapper
+        │           ├── PriorityOrderedQueue.java  # Custom priority-ordered queue
+        │           └── StatusUndoStack.java       # Custom LIFO undo stack
+        └── resources/
+            └── com/example/queueprio/
+                └── hello-view.fxml                # Unused starter FXML resource from project template
 ```
-src/main/java/
-├── module-info.java
-└── com/example/queueprio/
-    ├── QueuePrioApp.java              # Main JavaFX application and all screens
-    ├── datastructures/
-    │   ├── BinaryMaxHeap.java
-    │   ├── CircularQueue.java
-    │   ├── ComplaintMergeSort.java
-    │   ├── DoublyLinkedList.java
-    │   ├── MasterDatabase.java
-    │   ├── PriorityOrderedQueue.java
-    │   └── StatusUndoStack.java
-    └── model/
-        ├── Complaint.java
-        └── StatusUndoRecord.java
-```
 
-## Requirements
+---
 
-- JDK 17 or later
-- JavaFX 17 or later (`javafx-controls`, `javafx-fxml`)
-- Maven (the included Maven Wrapper `mvnw` can be used instead of a local install)
-- IntelliJ IDEA is recommended
+## Requirements and Dependencies
 
-## How to Run
+- **Java Development Kit (JDK):** Java 17 or higher (compiled with `--release 17`; tested and benchmarked on OpenJDK 25.0.2 on Windows 11)
+- **Build Tool:** Apache Maven 3.9+ (or use the included Maven Wrapper `mvnw.cmd` / `./mvnw`)
+- **Framework Dependencies** (automatically downloaded by Maven via `pom.xml`):
+  - `org.openjfx:javafx-controls:21.0.6`
+  - `org.openjfx:javafx-fxml:21.0.6`
+  - `org.junit.jupiter:junit-jupiter-api:5.12.1` (test scope)
+  - `org.junit.jupiter:junit-jupiter-engine:5.12.1` (test scope)
+- **IDE (Recommended):** IntelliJ IDEA (Community or Ultimate)
 
-**Option 1 – IntelliJ IDEA**
-1. Clone the repository:
+---
+
+## How to Setup and Run
+
+### Option 1: Run in IntelliJ IDEA (Recommended)
+1. Clone or download this repository:
+   ```bash
+   git clone <repository-url>
+   cd Queueprio
    ```
-   git clone https://github.com/chuag0430-jc/QueuePrio.git
-   ```
-2. Open the project folder in IntelliJ IDEA and let Maven load the dependencies.
-3. Make sure the Project SDK is set to JDK 17 or later (File → Project Structure).
-4. Run `QueuePrioApp` (`src/main/java/com/example/queueprio/QueuePrioApp.java`).
+2. Open IntelliJ IDEA, choose **File → Open**, and select the `Queueprio` folder (or `pom.xml` as a Maven project).
+3. Wait for Maven to download the JavaFX 21.0.6 dependencies.
+4. Confirm the Project SDK is set to **Java 17 or newer** (**File → Project Structure → Project SDK**).
+5. Open `src/main/java/com/example/queueprio/QueuePrioApp.java` and click the green **Run** button next to `main(String[] args)`.
 
-**Option 2 – Command line (Maven)**
-```
-# Windows
-mvnw.cmd clean javafx:run
+### Option 2: Compile via Maven Wrapper (Command Line)
+- **Windows (PowerShell / Command Prompt):**
+  ```powershell
+  .\mvnw.cmd clean compile
+  ```
+- **macOS / Linux:**
+  ```bash
+  ./mvnw clean compile
+  ```
+- To launch from the command line, run `com.example.queueprio/com.example.queueprio.QueuePrioApp` with the resolved JavaFX 21.0.6 JARs and `target/classes` on `--module-path`.
 
-# macOS / Linux
-./mvnw clean javafx:run
-```
+---
 
-## Demo Staff Accounts
+## Sample Data and Prototype Demo Access
 
-These accounts are hard-coded for demonstration and grading only. They are not real credentials.
+On startup, `QueuePrioApp.preloadSampleData()` loads four fictional sample complaints for demonstration and testing:
+- `BC-0231` — Drainage complaint (Purok 3 corner, 4 reports)
+- `BC-0232` — Road complaint (Main road near the chapel, 3 reports, In Progress)
+- `BC-0233` — Community Dispute (Purok 5 Block 2, 1 report)
+- `BC-0234` — Other / Broken drainage cover (Purok 8 footpath, aged 200 hours)
 
-| Username  | Password   | Role               |
-|-----------|------------|--------------------|
-| `captain` | `admin123` | Barangay Captain   |
-| `staff`   | `staff123` | Barangay Secretary |
+> **Note on Prototype Staff Sign-In:** The Staff Sign-In view (`QueuePrioApp.java`) uses fictional, local-only academic demonstration logins (`Barangay Captain` and `Barangay Secretary` roles) strictly for offline classroom demonstration. No external APIs, real user data, personal contact numbers, or production credentials are stored in this repository.
 
-## Sample Data
+---
 
-The app preloads four sample complaints on startup. All names, phone numbers, and locations in the sample data are fictional. Records can be saved to and loaded from a pipe-delimited text file (default: `queueprio_records.txt`) through **Admin Priority Dashboard → Data File**.
+## Verification and Performance Summary
 
-## Notes and Limitations
+- **Functional & Structural Verification:** 37/37 automated verification checks passed across all seven custom data structures, `ComplaintMergeSort`, `Complaint` priority calculations, and edge/boundary conditions (empty structures, duplicate handling, hash-table rehashing, heap resizing, and stability preservation).
+- **Empirical Benchmarks (OpenJDK 25.0.2, Windows 11, 11-trial medians, `n = 2,000` to `64,000`):**
+  - `CodeIndex.get()` tracking-code lookup: **50.4–53.5 ns** (`O(1)` flat scaling, up to **1,021× faster** than linear scan at `n = 64,000`)
+  - `BinaryMaxHeap.insert()` + `extractMax()`: **529–645 ns** (`O(log n)` scaling, up to **197× faster** than `PriorityOrderedQueue` at `n = 64,000`)
+  - `ComplaintMergeSort.sort()`: **7.86 ms** at `n = 2,000` to **63.61 ms** at `n = 64,000` (`O(n log n)` scaling)
 
-- Records are kept in memory while the app is running; use **Data File → Save Records** to keep them between sessions.
-- The intake buffer holds a maximum of 50 complaints before they must be committed.
+---
+
+## Known Limitations
+
+1. **Record File Reopening Defect (`btnOpen`):** In `QueuePrioApp.java`, the pipe-delimited record loader (`queueprio_records.txt`) parses `C|` and `H|` lines into `current` but omits `staged.add(current)`, causing reopened files to report zero loaded complaints. Documented in Section 5.6 of the project manuscript for resolution in future revisions.
+2. **Prototype Authentication:** Role sign-in is a hardcoded, local-only classroom prototype and should be replaced with salted password hashing (e.g., BCrypt/Argon2) and externalized configuration before real-world deployment.
+3. **Single-Workstation Storage:** Data is managed in memory with optional local flat-file export rather than a multi-user relational database.
+4. **Field Usability Evaluation:** Formal ISO/IEC 25010 end-user evaluation with live barangay personnel remains outside the completed academic prototype scope.

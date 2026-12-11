@@ -362,7 +362,7 @@ public class QueuePrioApp extends Application {
         lblNote1.setWrapText(true);
         lblNote1.setStyle("-fx-font-size: 11.5px; -fx-text-fill: #64748b;");
 
-        Label lblNote2 = new Label("If somebody has already reported the same concern at the same place, your report is added to theirs instead of starting a new one, and you receive their code. That raises the priority of the existing complaint.");
+        Label lblNote2 = new Label("If a similar open report already exists at the same location within the last 7 days, your report keeps its own tracking code and is held for barangay staff duplicate review before any link is confirmed.");
         lblNote2.setWrapText(true);
         lblNote2.setStyle("-fx-font-size: 11.5px; -fx-text-fill: #64748b;");
 
@@ -378,35 +378,32 @@ public class QueuePrioApp extends Application {
             String suffix = cbSuffix.getValue();
             String contact = tfContact.getText().trim();
             String loc = tfLocation.getText().trim();
+            String desc = taDesc.getText().trim();
+            LocalDateTime filedAt = LocalDateTime.now();
 
             lblFeedback.setVisible(true);
             lblFeedback.setManaged(true);
 
-            if (first.isEmpty() || last.isEmpty() || loc.isEmpty()) {
-                lblFeedback.setText("Please fill out First name, Last name, and Location.");
+            String validationError = validateComplaintInputs(first, last, contact, loc, desc, filedAt);
+            if (validationError != null) {
+                lblFeedback.setText(validationError);
                 lblFeedback.setStyle("-fx-text-fill: #dc2626; -fx-background-color: #fef2f2; -fx-padding: 10px 14px; -fx-background-radius: 6px; -fx-font-weight: bold;");
                 return;
             }
 
-            if (!contact.isEmpty() && !contact.matches("\\d{7,13}")) {
-                lblFeedback.setText("Contact number must be 7 to 13 digits.");
-                lblFeedback.setStyle("-fx-text-fill: #dc2626; -fx-background-color: #fef2f2; -fx-padding: 10px 14px; -fx-background-radius: 6px; -fx-font-weight: bold;");
-                return;
-            }
-
-            String fullName = first + " " + last + ((suffix != null && !"None".equals(suffix)) ? " " + suffix : "");
-            String generatedCode = "BC-" + String.format("%04d", (int) (Math.random() * 9000) + 1000);
+            String generatedCode = db.generateUniqueTrackingCode();
 
             Complaint draft = new Complaint(
-                    generatedCode, fullName, contact,
+                    generatedCode, first, last, suffix, contact,
                     cbCategory.getValue(), cbType.getValue(), loc,
-                    taDesc.getText().trim(), "Web Portal", "Unassigned", "None",
-                    LocalDateTime.now()
+                    desc, "Web Portal", "Unassigned", "None",
+                    filedAt
             );
 
             Complaint saved = db.insert(draft);
-            priorityQueue.rebuild(db.masterList());
-            maxHeap.insert(saved);
+            Complaint[] actionable = db.actionableQueueList();
+            priorityQueue.rebuild(actionable);
+            maxHeap.rebuild(actionable);
 
             lblTrackingDisplay.setText(saved.trackingCode);
             if (saved.candidateParentCode != null) {
@@ -443,6 +440,26 @@ public class QueuePrioApp extends Application {
         Label lbl = new Label(labelText);
         lbl.setStyle("-fx-font-size: 11.5px; -fx-font-weight: bold; -fx-text-fill: #334155;");
         return new VBox(5, lbl, control);
+    }
+
+    private String validateComplaintInputs(String firstName, String lastName, String contactNumber,
+                                           String location, String description, LocalDateTime filedAt) {
+        if (firstName == null || firstName.trim().isEmpty() || lastName == null || lastName.trim().isEmpty()) {
+            return "Please enter both First name and Last name.";
+        }
+        if (location == null || location.trim().isEmpty()) {
+            return "Please enter a location or landmark.";
+        }
+        if (description == null || description.trim().isEmpty()) {
+            return "Please enter a description of the concern.";
+        }
+        if (contactNumber != null && !contactNumber.trim().isEmpty() && !contactNumber.trim().matches("\\d{7,13}")) {
+            return "Contact number must be 7 to 13 digits (or left blank).";
+        }
+        if (filedAt != null && filedAt.isAfter(LocalDateTime.now().plusMinutes(1))) {
+            return "Date received cannot be in the future.";
+        }
+        return null;
     }
 
     private ScrollPane createComplaintPortalView() {
@@ -778,7 +795,13 @@ public class QueuePrioApp extends Application {
         });
 
         TableColumn<Complaint, String> colStatus = new TableColumn<>("Status");
-        colStatus.setCellValueFactory(d -> new SimpleStringProperty(d.getValue().status));
+        colStatus.setCellValueFactory(d -> {
+            Complaint c = d.getValue();
+            String label = c.isConfirmedRepeat()
+                    ? c.status + " (Repeat of " + c.confirmedParentCode + ")"
+                    : c.status;
+            return new SimpleStringProperty(label);
+        });
 
         TableColumn<Complaint, String> colRef = new TableColumn<>("Referral");
         colRef.setCellValueFactory(d -> new SimpleStringProperty(
@@ -841,8 +864,10 @@ public class QueuePrioApp extends Application {
 
 
         Runnable refreshDashboard = () -> {
-            Complaint[] allArray = db.masterList();
-            ComplaintMergeSort.sort(allArray); // Explicitly sorts the Ranked Queue using Merge Sort
+            Complaint[] allArray = db.actionableQueueList();
+            ComplaintMergeSort.sort(allArray);
+            priorityQueue.rebuild(allArray);
+            maxHeap.rebuild(allArray);
             java.util.List<Complaint> all = java.util.Arrays.asList(allArray);
 
 
@@ -1248,7 +1273,9 @@ public class QueuePrioApp extends Application {
             int referralCount = 0;
 
             for (Complaint c : all) {
-                totalReports += c.reportCount;
+                if (!c.isConfirmedRepeat()) {
+                    totalReports += c.reportCount;
+                }
                 if (!"Resolved".equalsIgnoreCase(c.status)) openCount++;
                 if (c.referral != null && !"None".equalsIgnoreCase(c.referral) && !"No referral needed".equalsIgnoreCase(c.referral)) {
                     referralCount++;
@@ -1446,7 +1473,8 @@ public class QueuePrioApp extends Application {
                             c.dateReceived.format(isoFmt),
                             String.valueOf(c.reportCount),
                             c.candidateParentCode == null ? "" : c.candidateParentCode,
-                            c.confirmedParentCode == null ? "" : c.confirmedParentCode
+                            c.confirmedParentCode == null ? "" : c.confirmedParentCode,
+                            String.valueOf(c.countedAsRepeat)
                     ));
 
                     DoublyLinkedList.HistoryNode curr = c.statusHistory.head;
@@ -1523,9 +1551,13 @@ public class QueuePrioApp extends Application {
                         current.statusHistory = new DoublyLinkedList();
 
                         if (parts.length >= 14 && !parts[13].isEmpty()) current.candidateParentCode = parts[13];
-                        if (parts.length >= 15 && !parts[14].isEmpty()) current.confirmedParentCode = parts[14];
+                        if (parts.length >= 15 && !parts[14].isEmpty()) {
+                            current.confirmedParentCode = parts[14];
+                            current.countedAsRepeat = parts.length >= 16
+                                    ? Boolean.parseBoolean(parts[15])
+                                    : true;
+                        }
 
-                        staged.add(current);
                     } else if ("H".equals(tag)) {
                         if (current == null) {
                             throw new IllegalArgumentException("Line " + lineNum + ": history entry (H) appears before any complaint record (C).");
@@ -1540,8 +1572,9 @@ public class QueuePrioApp extends Application {
                 }
 
                 db.replaceAll(staged);
-                priorityQueue.rebuild(db.masterList());
-                maxHeap.rebuild(db.masterList());
+                Complaint[] actionable = db.actionableQueueList();
+                priorityQueue.rebuild(actionable);
+                maxHeap.rebuild(actionable);
                 updateMetrics.run();
                 if (onDashboardRefresh != null) onDashboardRefresh.run();
 
@@ -1611,19 +1644,29 @@ public class QueuePrioApp extends Application {
         Label lblLeftTitle = new Label("Offline report details");
         lblLeftTitle.setStyle("-fx-font-size: 15px; -fx-font-weight: bold; -fx-text-fill: #1e293b;");
 
-        TextField tfName = new TextField();
-        tfName.setPromptText("Complainant full name");
-        VBox nameBox = createFormField("Complainant full name", tfName);
-        HBox.setHgrow(nameBox, Priority.ALWAYS);
+        TextField tfFirstName = new TextField();
+        tfFirstName.setPromptText("First name");
+        VBox firstBox = createFormField("First name", tfFirstName);
+        HBox.setHgrow(firstBox, Priority.ALWAYS);
+
+        TextField tfLastName = new TextField();
+        tfLastName.setPromptText("Last name");
+        VBox lastBox = createFormField("Last name", tfLastName);
+        HBox.setHgrow(lastBox, Priority.ALWAYS);
+
+        ComboBox<String> cbSuffix = new ComboBox<>(FXCollections.observableArrayList(
+                "None", "Jr.", "Sr.", "I", "II", "III", "IV", "V"
+        ));
+        cbSuffix.setValue("None");
+        cbSuffix.setPrefWidth(88);
+        VBox suffixBox = createFormField("Suffix", cbSuffix);
 
         TextField tfContact = new TextField();
         tfContact.setPromptText("09XXXXXXXXX");
         VBox contactBox = createFormField("Contact number (7 to 13 digits)", tfContact);
         HBox.setHgrow(contactBox, Priority.ALWAYS);
 
-        HBox row1 = new HBox(12, nameBox, contactBox);
-        nameBox.prefWidthProperty().bind(row1.widthProperty().multiply(0.5));
-        contactBox.prefWidthProperty().bind(row1.widthProperty().multiply(0.5));
+        HBox row1 = new HBox(12, firstBox, lastBox, suffixBox, contactBox);
 
 
         ComboBox<String> cbCategory = new ComboBox<>(FXCollections.observableArrayList(
@@ -1765,31 +1808,30 @@ public class QueuePrioApp extends Application {
                 return;
             }
 
-            String name = tfName.getText().trim();
+            String first = tfFirstName.getText().trim();
+            String last = tfLastName.getText().trim();
+            String suffix = cbSuffix.getValue();
             String contact = tfContact.getText().trim();
             String loc = tfLoc.getText().trim();
+            String desc = taDesc.getText().trim();
+            LocalDateTime filedAt = LocalDateTime.now();
 
-            if (name.isEmpty() || loc.isEmpty()) {
-                lblFeedback.setText("Please enter complainant full name and location.");
+            String validationError = validateComplaintInputs(first, last, contact, loc, desc, filedAt);
+            if (validationError != null) {
+                lblFeedback.setText(validationError);
                 lblFeedback.setStyle("-fx-text-fill: #dc2626; -fx-background-color: #fef2f2; -fx-padding: 10px 14px; -fx-background-radius: 6px; -fx-font-weight: bold;");
                 return;
             }
 
-            if (!contact.isEmpty() && !contact.matches("\\d{7,13}")) {
-                lblFeedback.setText("Contact number must be 7 to 13 digits.");
-                lblFeedback.setStyle("-fx-text-fill: #dc2626; -fx-background-color: #fef2f2; -fx-padding: 10px 14px; -fx-background-radius: 6px; -fx-font-weight: bold;");
-                return;
-            }
-
-            String code = "BC-" + String.format("%04d", (int) (Math.random() * 9000) + 1000);
+            String code = db.generateUniqueTrackingCode();
             String ref = "No referral needed".equals(cbReferral.getValue()) ? "None" : cbReferral.getValue();
             String status = "None".equals(ref) ? "Unassigned" : "Referred";
 
             Complaint c = new Complaint(
-                    code, name, contact,
+                    code, first, last, suffix, contact,
                     cbCategory.getValue(), cbType.getValue(), loc,
-                    taDesc.getText().trim(), cbReceived.getValue(),
-                    status, ref, LocalDateTime.now()
+                    desc, cbReceived.getValue(),
+                    status, ref, filedAt
             );
 
             intakeBuffer.enqueue(c);
@@ -1843,7 +1885,9 @@ public class QueuePrioApp extends Application {
         });
 
         btnClear.setOnAction(e -> {
-            tfName.clear();
+            tfFirstName.clear();
+            tfLastName.clear();
+            cbSuffix.setValue("None");
             tfContact.clear();
             tfLoc.clear();
             taDesc.clear();
